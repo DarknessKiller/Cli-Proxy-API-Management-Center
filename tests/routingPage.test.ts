@@ -310,7 +310,9 @@ describe('applying a routing plan', () => {
       expect(result.failed?.key).toBe('config');
       expect(result.notAttempted).toEqual(['key:codex:0:0', 'settings']);
       if (etag) {
-        expect(patch).toHaveBeenCalledTimes(1);
+        // The routing fields are unchanged between the two reads, so the plan rebases
+        // once before surfacing the still-failing conditional write.
+        expect(patch).toHaveBeenCalledTimes(2);
         expect(patch.mock.calls[0][2]).toEqual({ headers: { 'If-Match': etag } });
         expect(result.failed?.error).toBe(preconditionFailed);
       } else {

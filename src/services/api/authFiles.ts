@@ -4,6 +4,7 @@
 
 import { normalizeCredentialRecovery } from './credentialRecovery';
 import { apiClient } from './client';
+import { writeConfigWithRebase } from './configEtag';
 import { getConfigValue, guardConfigConnection } from './configValue';
 import { isRecord } from '@/utils/helpers';
 import type { AuthFilesResponse } from '@/types/authFile';
@@ -529,36 +530,53 @@ async function updateOauthProviderMap(
   const path = `/config/oauth/${field}`;
   const key = normalizeOAuthProviderKey(provider);
   if (!key) throw new Error('Invalid OAuth provider');
-  return queueOauthMapWrite(path, async () => {
-    const assertConnection = guardConfigConnection();
-    // A missing subpath returns 404 without an ETag. Read both the map and the
-    // version from the same root snapshot, including when creating the first entry.
-    const client = apiClient.captureConnection();
-    const { data, headers } = await client.getRaw('/config');
-    assertConnection();
-    const etag: unknown = headers.etag;
-    if (typeof etag !== 'string' || !etag.trim()) throw new Error('Missing config ETag');
-    if (!isRecord(data) || (data.oauth != null && !isRecord(data.oauth))) {
-      throw new Error('Invalid OAuth configuration');
-    }
-    const current: unknown = data.oauth?.[field];
-    if (current != null && !isRecord(current)) throw new Error('Invalid OAuth configuration map');
-    // v8 reads preserve YAML key spelling. The UI groups normalized providers, so
-    // remove every spelling of this provider, preserving unrelated entries verbatim.
-    const next = Object.fromEntries(
-      Object.entries(current ?? {}).filter(([name]) => normalizeOAuthProviderKey(name) !== key)
-    );
-    if (value !== undefined) {
-      Object.defineProperty(next, key, {
-        value,
-        enumerable: true,
-        configurable: true,
-        writable: true,
-      });
-    }
-    await client.put(path, next, { headers: { 'If-Match': etag } });
-    assertConnection();
-  });
+  return queueOauthMapWrite(path, () =>
+    writeConfigWithRebase(
+      async () => {
+        const assertConnection = guardConfigConnection();
+        // A missing subpath returns 404 without an ETag. Read both the map and the
+        // version from the same root snapshot, including when creating the first entry.
+        const client = apiClient.captureConnection();
+        const { data, headers } = await client.getRaw('/config');
+        assertConnection();
+        const etag: unknown = headers.etag;
+        if (typeof etag !== 'string' || !etag.trim()) throw new Error('Missing config ETag');
+        if (!isRecord(data) || (data.oauth != null && !isRecord(data.oauth))) {
+          throw new Error('Invalid OAuth configuration');
+        }
+        const current = data.oauth?.[field];
+        if (current != null && !isRecord(current)) {
+          throw new Error('Invalid OAuth configuration map');
+        }
+        return { client, etag, current: (current ?? {}) as Record<string, unknown>, assertConnection };
+      },
+      async (snapshot) => {
+        // v8 reads preserve YAML key spelling. The UI groups normalized providers, so
+        // remove every spelling of this provider, preserving unrelated entries verbatim.
+        const next = Object.fromEntries(
+          Object.entries(snapshot.current).filter(
+            ([name]) => normalizeOAuthProviderKey(name) !== key
+          )
+        );
+        if (value !== undefined) {
+          Object.defineProperty(next, key, {
+            value,
+            enumerable: true,
+            configurable: true,
+            writable: true,
+          });
+        }
+        await snapshot.client.put(path, next, { headers: { 'If-Match': snapshot.etag } });
+        snapshot.assertConnection();
+      },
+      // Only this provider is rewritten, so an external edit to it keeps the conflict
+      // while an unrelated save (another provider, another section) is rebased.
+      (snapshot) =>
+        Object.entries(snapshot.current).filter(
+          ([name]) => normalizeOAuthProviderKey(name) === key
+        )
+    )
+  );
 }
 
 export interface AuthFileRefreshResult {

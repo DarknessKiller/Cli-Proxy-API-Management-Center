@@ -1,5 +1,6 @@
 import { useAuthStore } from '@/stores/useAuthStore';
 import { apiClient } from './client';
+import { writeConfigWithRebase } from './configEtag';
 import { guardConfigConnection } from './configValue';
 import { isRecord } from '@/utils/helpers';
 import {
@@ -618,12 +619,24 @@ const mutateProviderGroups = async (
   // Axios resolves its request interceptor asynchronously. Pin the destination as well
   // as checking the revision so a queued write cannot pick up another session's key.
   const client = apiClient.captureConnection();
-  const response = await client.getRaw('/config');
-  assertConnection();
-  const etag: unknown = response.headers.etag;
-  if (typeof etag !== 'string' || !etag) throw conflict();
-  const groups = change(readProviderGroups(response.data, family));
-  await putGroups(family, groups, etag, client);
+  // The backend also rewrites the config file on its own (migration, layout
+  // normalization), which moves the ETag without touching this family. Rebase once
+  // in that case; a family edited by someone else still surfaces as a conflict.
+  let groups: Record<string, unknown>[] = [];
+  await writeConfigWithRebase(
+    async () => {
+      const response = await client.getRaw('/config');
+      assertConnection();
+      const etag: unknown = response.headers.etag;
+      if (typeof etag !== 'string' || !etag) throw conflict();
+      return { etag, groups: readProviderGroups(response.data, family) };
+    },
+    async (snapshot) => {
+      groups = change(snapshot.groups);
+      await putGroups(family, groups, snapshot.etag, client);
+    },
+    (snapshot) => snapshot.groups
+  );
   assertConnection();
   return groups;
 };

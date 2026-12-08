@@ -299,20 +299,49 @@ describe('v8 management API contracts', () => {
     expect(put).toHaveBeenCalledTimes(1);
   });
 
-  test('an external edit after the OAuth snapshot is not overwritten or retried', async () => {
+  test('rebases over an external edit to another provider without losing it', async () => {
     let stored = { codex: ['old'], claude: ['old'] };
+    let version = 1;
     mockConfigRead().mockImplementation(async () => {
       const read = snapshot({ 'excluded-models': structuredClone(stored) });
+      read.headers.etag = `"version-${version}"`;
       stored.claude = ['external'];
       return read;
     });
     const conflict = { status: 412, apiCode: 'precondition_failed' };
+    const stale = '"version-1"';
     const put = mock('put').mockImplementation(async (_path, value, options) => {
-      if (options?.headers?.['If-Match'] === etag) throw conflict;
+      if (options?.headers?.['If-Match'] === stale) {
+        version = 2;
+        throw conflict;
+      }
+      stored = value as typeof stored;
+    });
+    await authFilesApi.saveOauthExcludedModels('codex', ['new']);
+    expect(stored).toEqual({ codex: ['new'], claude: ['external'] });
+    expect(put).toHaveBeenCalledTimes(2);
+  });
+
+  test('an external edit to the same provider is not overwritten', async () => {
+    let stored = { codex: ['old'] };
+    let version = 1;
+    mockConfigRead().mockImplementation(async () => {
+      const read = snapshot({ 'excluded-models': structuredClone(stored) });
+      read.headers.etag = `"version-${version}"`;
+      stored.codex = ['external'];
+      return read;
+    });
+    const conflict = { status: 412, apiCode: 'precondition_failed' };
+    const stale = '"version-1"';
+    const put = mock('put').mockImplementation(async (_path, value, options) => {
+      if (options?.headers?.['If-Match'] === stale) {
+        version = 2;
+        throw conflict;
+      }
       stored = value as typeof stored;
     });
     await expect(authFilesApi.saveOauthExcludedModels('codex', ['new'])).rejects.toBe(conflict);
-    expect(stored).toEqual({ codex: ['old'], claude: ['external'] });
+    expect(stored).toEqual({ codex: ['external'] });
     expect(put).toHaveBeenCalledTimes(1);
   });
 

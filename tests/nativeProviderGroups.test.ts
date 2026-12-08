@@ -326,15 +326,39 @@ test('stale, ambiguous and member sources cannot change a group', async () => {
   expect(b.writes()).toBe(0);
 });
 
-test('never retries a conditional write against a changed configuration', async () => {
+test('rebases once when the config moved but the family is untouched', async () => {
   const b = backend('codex');
-  let writes = 0;
   const error = Object.assign(new Error('precondition failed'), { status: 412 });
-  apiClient.put = async (_url, _value, options) => {
+  let writes = 0;
+  const write = apiClient.put;
+  apiClient.put = (async (url, value, options) => {
+    writes++;
+    if (writes === 1) throw error;
+    return write(url, value, options);
+  }) as typeof apiClient.put;
+  await providersApi.createNativeGroup('codex', { name: 'new' });
+  expect(writes).toBe(2);
+  expect(b.groups()).toEqual([{ name: 'new', keys: [] }]);
+});
+
+test('never overwrites a family another writer changed', async () => {
+  const b = backend('codex');
+  const error = Object.assign(new Error('precondition failed'), { status: 412 });
+  const external = { name: 'external', keys: [] };
+  const read = apiClient.getRaw;
+  let reads = 0;
+  apiClient.getRaw = (async (url) => {
+    reads++;
+    const response = await read(url);
+    if (reads === 1) return response;
+    return { ...response, data: { 'api-keys': { codex: [...b.groups(), external] } } };
+  }) as typeof apiClient.getRaw;
+  let writes = 0;
+  apiClient.put = (async (_url, _value, options) => {
     writes++;
     expect(options?.headers).toEqual({ 'If-Match': '"v1"' });
     throw error;
-  };
+  }) as typeof apiClient.put;
   await expect(providersApi.createNativeGroup('codex', { name: 'new' })).rejects.toBe(error);
   expect(writes).toBe(1);
   expect(b.groups()).toEqual([]);

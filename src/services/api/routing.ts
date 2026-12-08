@@ -9,6 +9,7 @@
 
 import { apiClient } from './client';
 import { authFilesApi } from './authFiles';
+import { writeConfigWithRebase } from './configEtag';
 import { guardConfigConnection } from './configValue';
 import type { AuthFileItem } from '@/types/authFile';
 import {
@@ -527,14 +528,24 @@ export const routingApi = {
     try {
       assertConnection();
       const client = apiClient.captureConnection();
-      const { data: latest, headers } = await client.getRaw('/config');
-      assertConnection();
-      const patch = buildRoutingConfigPatch(latest, board, plan);
-      if (patch) {
-        const etag: unknown = headers.etag;
-        if (typeof etag !== 'string' || !etag.trim()) throw new RoutingConflictError();
-        await client.patch('/config', patch, { headers: { 'If-Match': etag } });
-      }
+      // buildRoutingConfigPatch re-reads the config, so a concurrent save surfaces as a
+      // RoutingConflictError unless the routing fields this plan rewrites are untouched.
+      await writeConfigWithRebase(
+        async () => {
+          const { data: latest, headers } = await client.getRaw('/config');
+          assertConnection();
+          return { latest, etag: headers.etag };
+        },
+        async (snapshot) => {
+          const patch = buildRoutingConfigPatch(snapshot.latest, board, plan);
+          if (!patch) return;
+          const etag: unknown = snapshot.etag;
+          if (typeof etag !== 'string' || !etag.trim()) throw new RoutingConflictError();
+          assertConnection();
+          await client.patch('/config', patch, { headers: { 'If-Match': etag } });
+        },
+        (snapshot) => buildRoutingConfigPatch(snapshot.latest, board, plan) ?? null
+      );
       result.applied.push(...configTargets);
     } catch (error) {
       result.failed = { key: 'config', error };
