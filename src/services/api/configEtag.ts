@@ -4,6 +4,21 @@
  * file) moves that ETag, and the backend then rejects the write with 412.
  */
 
+/**
+ * Reads the config ETag a proxy returned. Ingresses (Cloudflare, nginx and other
+ * re-encoding proxies) downgrade the backend's strong tag to a weak one, and the
+ * backend rejects `W/"..."` as an If-Match precondition, so compare on its opaque
+ * part. A tag that a proxy derived from the same origin response still identifies
+ * that response version.
+ */
+export const normalizeConfigEtag = (value: unknown): string | null => {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const strong = trimmed.startsWith('W/') ? trimmed.slice(2).trim() : trimmed;
+  return strong || null;
+};
+
 export const isConfigConflict = (error: unknown): boolean =>
   typeof error === 'object' &&
   error !== null &&

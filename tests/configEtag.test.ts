@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   configValuesEqual,
   isConfigConflict,
+  normalizeConfigEtag,
   writeConfigWithRebase,
 } from '@/services/api/configEtag';
 
@@ -20,6 +21,24 @@ describe('isConfigConflict', () => {
     expect(isConfigConflict(undefined)).toBe(false);
     expect(isConfigConflict(new Error('boom'))).toBe(false);
     expect(isConfigConflict(Object.assign(new Error('conflict'), { status: 409 }))).toBe(false);
+  });
+});
+
+describe('normalizeConfigEtag', () => {
+  test('keeps a strong tag as the backend sent it', () => {
+    expect(normalizeConfigEtag('"abc123"')).toBe('"abc123"');
+    expect(normalizeConfigEtag('  "abc123"  ')).toBe('"abc123"');
+  });
+
+  test('strips the weak marker an ingress adds', () => {
+    expect(normalizeConfigEtag('W/"abc123"')).toBe('"abc123"');
+  });
+
+  test('reports an absent or empty tag', () => {
+    expect(normalizeConfigEtag(undefined)).toBeNull();
+    expect(normalizeConfigEtag(123)).toBeNull();
+    expect(normalizeConfigEtag('')).toBeNull();
+    expect(normalizeConfigEtag('W/')).toBeNull();
   });
 });
 

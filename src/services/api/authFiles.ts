@@ -4,7 +4,7 @@
 
 import { normalizeCredentialRecovery } from './credentialRecovery';
 import { apiClient } from './client';
-import { writeConfigWithRebase } from './configEtag';
+import { normalizeConfigEtag, writeConfigWithRebase } from './configEtag';
 import { getConfigValue, guardConfigConnection } from './configValue';
 import { isRecord } from '@/utils/helpers';
 import type { AuthFilesResponse } from '@/types/authFile';
@@ -539,8 +539,8 @@ async function updateOauthProviderMap(
         const client = apiClient.captureConnection();
         const { data, headers } = await client.getRaw('/config');
         assertConnection();
-        const etag: unknown = headers.etag;
-        if (typeof etag !== 'string' || !etag.trim()) throw new Error('Missing config ETag');
+        const etag = normalizeConfigEtag(headers.etag);
+        if (!etag) throw new Error('Missing config ETag');
         if (!isRecord(data) || (data.oauth != null && !isRecord(data.oauth))) {
           throw new Error('Invalid OAuth configuration');
         }

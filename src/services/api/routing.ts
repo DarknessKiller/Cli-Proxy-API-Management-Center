@@ -9,7 +9,7 @@
 
 import { apiClient } from './client';
 import { authFilesApi } from './authFiles';
-import { writeConfigWithRebase } from './configEtag';
+import { normalizeConfigEtag, writeConfigWithRebase } from './configEtag';
 import { guardConfigConnection } from './configValue';
 import type { AuthFileItem } from '@/types/authFile';
 import {
@@ -534,13 +534,13 @@ export const routingApi = {
         async () => {
           const { data: latest, headers } = await client.getRaw('/config');
           assertConnection();
-          return { latest, etag: headers.etag };
+          return { latest, etag: normalizeConfigEtag(headers.etag) };
         },
         async (snapshot) => {
           const patch = buildRoutingConfigPatch(snapshot.latest, board, plan);
           if (!patch) return;
-          const etag: unknown = snapshot.etag;
-          if (typeof etag !== 'string' || !etag.trim()) throw new RoutingConflictError();
+          const etag = snapshot.etag;
+          if (!etag) throw new RoutingConflictError();
           assertConnection();
           await client.patch('/config', patch, { headers: { 'If-Match': etag } });
         },

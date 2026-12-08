@@ -3,6 +3,7 @@
  */
 
 import { apiClient } from './client';
+import { normalizeConfigEtag } from './configEtag';
 
 async function fetchConfigYamlSnapshot() {
   const response = await apiClient.getRaw('/config.yaml', {
@@ -10,8 +11,7 @@ async function fetchConfigYamlSnapshot() {
     headers: { Accept: 'application/yaml, text/yaml, text/plain' },
   });
   const data: unknown = response.data;
-  const etag: unknown = response.headers?.etag;
-  const tag = typeof etag === 'string' ? etag : null;
+  const tag = normalizeConfigEtag(response.headers?.etag);
   if (!(data instanceof ArrayBuffer)) throw new Error('Invalid config YAML response');
   const bytes = new Uint8Array(data);
   const encoding =

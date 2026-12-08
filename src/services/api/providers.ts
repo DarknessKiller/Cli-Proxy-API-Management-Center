@@ -1,6 +1,6 @@
 import { useAuthStore } from '@/stores/useAuthStore';
 import { apiClient } from './client';
-import { writeConfigWithRebase } from './configEtag';
+import { normalizeConfigEtag, writeConfigWithRebase } from './configEtag';
 import { guardConfigConnection } from './configValue';
 import { isRecord } from '@/utils/helpers';
 import {
@@ -627,8 +627,8 @@ const mutateProviderGroups = async (
     async () => {
       const response = await client.getRaw('/config');
       assertConnection();
-      const etag: unknown = response.headers.etag;
-      if (typeof etag !== 'string' || !etag) throw conflict();
+      const etag = normalizeConfigEtag(response.headers.etag);
+      if (!etag) throw conflict();
       return { etag, groups: readProviderGroups(response.data, family) };
     },
     async (snapshot) => {
